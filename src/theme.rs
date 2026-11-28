@@ -46,6 +46,10 @@ impl Theme {
         }
     }
 
+    pub fn enabled(self) -> bool {
+        self.enabled
+    }
+
     pub fn paint(self, role: Role, text: &str) -> String {
         if !self.enabled {
             return text.to_string();

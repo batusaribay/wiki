@@ -21,12 +21,15 @@ fetched as plain text. wikiHow is loaded in a local headless Chromium or Chrome
 because the site blocks plain automated requests, then reduced to its intro,
 steps, tips, and warnings.
 
-Text prints immediately by default. `--cpm` switches to character-by-character
-reading at the given characters per minute: each character waits
-`60000 / cpm` milliseconds, commas add 110 ms, sentence ends add 220 ms, and
-paragraph breaks add 450 ms. Lines wrap to `COLUMNS`, or 80 when it is unset. `--json` returns the source, query, title, and extracted text for
-scripts. TLS is handled by `rustls`, with a 10-second connect timeout, a
-60-second overall timeout, and a 16 MiB response cap.
+Text prints immediately by default. Long output is paged one screen at a time
+when stdout is a terminal: Enter shows the next page and `q` quits. Piped output
+is never paged; `--no-pager` or `NO_PAGER=1` disables it. `--cpm` switches to
+character-by-character reading at the given characters per minute, or 1200 when
+no number is given: each character waits `60000 / cpm` milliseconds, commas add
+110 ms, sentence ends add 220 ms, and paragraph breaks add 450 ms. Lines wrap to
+`COLUMNS`, or 80 when it is unset. `--json` returns the source, query, title,
+and extracted text for scripts. TLS is handled by `rustls`, with a 10-second
+connect timeout, a 60-second overall timeout, and a 16 MiB response cap.
 
 ## Usage
 
@@ -35,10 +38,11 @@ wiki [OPTIONS] <QUERY>
 
 Options:
   -s, --source <NAME>  Source: wikipedia, itsfoss, or wikihow (default: wikipedia)
-      --cpm <N>        Reading speed in characters per minute
+      --cpm <N>        Reading speed in characters per minute (default: 1200 when the value is omitted)
   -f, --full           Print the whole Wikipedia article, not just the intro
   -l, --lang <CODE>    Wikipedia language code (default: en)
       --json           Print the article as JSON
+      --no-pager       Print formatted text without paging it
       --color <WHEN>   Color output: auto, always, or never [default: auto]
   -h, --help           Print help
   -V, --version        Print version

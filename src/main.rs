@@ -1,4 +1,5 @@
 mod config;
+mod pager;
 mod sources;
 mod theme;
 
@@ -12,6 +13,7 @@ use sources::{Source, fetch};
 use theme::{ColorMode, Role, Theme};
 
 const DEFAULT_WIDTH: usize = 80;
+const DEFAULT_CPM: u64 = 1200;
 
 struct Args {
     query: String,
@@ -20,6 +22,7 @@ struct Args {
     lang: String,
     source: Source,
     json: bool,
+    no_pager: bool,
     color: ColorMode,
 }
 
@@ -30,10 +33,11 @@ Usage: wiki [OPTIONS] <QUERY>
 
 Options:
   -s, --source <NAME>  Source: wikipedia, itsfoss, or wikihow (default: wikipedia)
-      --cpm <N>        Reading speed in characters per minute
+      --cpm <N>        Reading speed in characters per minute (default: 1200 when the value is omitted)
   -f, --full           Print the whole Wikipedia article, not just the intro
   -l, --lang <CODE>    Wikipedia language code (default: en)
       --json           Print the article as JSON
+      --no-pager       Print formatted text without paging it
       --color <WHEN>   Color: auto, always, or never (default: auto)
   -h, --help           Print help
   -V, --version        Print version
@@ -71,6 +75,7 @@ fn parse_args() -> Args {
     if raw_args.is_empty() {
         usage(0);
     }
+    let raw_args = with_default_cpm(raw_args);
     let mut args = Args {
         query: String::new(),
         cpm: None,
@@ -78,6 +83,7 @@ fn parse_args() -> Args {
         lang: "en".to_string(),
         source: Source::Wikipedia,
         json: false,
+        no_pager: false,
         color: ColorMode::Auto,
     };
     let mut words = Vec::new();
@@ -122,6 +128,10 @@ fn parse_args() -> Args {
             "--json" => {
                 reject_flag_value(&flag, &inline);
                 args.json = true;
+            }
+            "--no-pager" => {
+                reject_flag_value(&flag, &inline);
+                args.no_pager = true;
             }
             "--color" => {
                 let value = take_value("--color");
@@ -193,6 +203,28 @@ fn parse_args() -> Args {
         args.cpm = Some(cpm);
     }
     args
+}
+
+/// A bare `--cpm` asks for the default speed. Without this rewrite the parser
+/// would consume the next word, which is usually the query.
+fn with_default_cpm(args: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut iter = args.into_iter().peekable();
+
+    while let Some(arg) = iter.next() {
+        if arg == "--cpm" {
+            let numeric = iter.peek().is_some_and(|next| next.parse::<u64>().is_ok());
+            if numeric {
+                out.push(arg);
+            } else {
+                out.push(format!("--cpm={DEFAULT_CPM}"));
+            }
+        } else {
+            out.push(arg);
+        }
+    }
+
+    out
 }
 
 fn sanitize(text: &str) -> String {
@@ -312,16 +344,28 @@ fn main() {
                 return;
             }
             let theme = Theme::from_env(args.color);
-            let result = {
-                let stdout = io::stdout();
-                let mut out = stdout.lock();
+            let result = (|| -> io::Result<()> {
+                if args.no_pager || args.cpm.is_some() {
+                    let stdout = io::stdout();
+                    let mut out = stdout.lock();
+                    writeln!(
+                        out,
+                        "{}\n",
+                        theme.paint(Role::Heading, &sanitize(&article.title))
+                    )?;
+                    return print_slowly(&mut out, &sanitize(&article.text), args.cpm);
+                }
+
+                let mut buffer = Vec::new();
                 writeln!(
-                    out,
+                    buffer,
                     "{}\n",
                     theme.paint(Role::Heading, &sanitize(&article.title))
-                )
-                .and_then(|()| print_slowly(&mut out, &sanitize(&article.text), args.cpm))
-            };
+                )?;
+                print_slowly(&mut buffer, &sanitize(&article.text), None)?;
+                let text = String::from_utf8_lossy(&buffer);
+                pager::page(&text, theme.enabled())
+            })();
             finish_output(result);
         }
         Err(message) => {
@@ -368,5 +412,21 @@ mod tests {
     #[test]
     fn broken_pipes_are_not_output_errors() {
         finish_output(Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed")));
+    }
+
+    #[test]
+    fn bare_cpm_uses_the_default_speed() {
+        assert_eq!(
+            with_default_cpm(vec!["--cpm".into(), "rust".into()]),
+            vec!["--cpm=1200".to_string(), "rust".to_string()]
+        );
+        assert_eq!(
+            with_default_cpm(vec!["rust".into(), "--cpm".into()]),
+            vec!["rust".to_string(), "--cpm=1200".to_string()]
+        );
+        assert_eq!(
+            with_default_cpm(vec!["--cpm".into(), "600".into(), "rust".into()]),
+            vec!["--cpm".to_string(), "600".to_string(), "rust".to_string()]
+        );
     }
 }
