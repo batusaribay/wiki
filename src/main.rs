@@ -28,7 +28,7 @@ struct Args {
 fn usage(code: i32) -> ! {
     let text = "A Rust CLI to read Wikipedia
 
-Usage: wiki [OPTIONS] <QUERY>
+Usage: wiki [OPTIONS] <QUERY>...
 
 Options:
   -s, --source <NAME>  Source: wikipedia, itsfoss, or wikihow (default: wikipedia)
@@ -115,7 +115,7 @@ fn parse_args() -> Args {
             }
             "-V" | "--version" => {
                 reject_flag_value(&flag, &inline);
-                println!("wiki {}", env!("CARGO_PKG_VERSION"));
+                finish_output(writeln!(io::stdout(), "wiki {}", env!("CARGO_PKG_VERSION")));
                 process::exit(0);
             }
             "-f" | "--full" => {
@@ -155,8 +155,8 @@ fn parse_args() -> Args {
             "-l" | "--lang" => {
                 args.lang = take_value("--lang").to_lowercase();
                 lang_set = true;
-                if args.lang.is_empty() {
-                    eprintln!("error: --lang must not be empty");
+                if let Err(error) = sources::validate_lang(&args.lang) {
+                    eprintln!("error: {error}");
                     usage(2);
                 }
             }
@@ -175,17 +175,22 @@ fn parse_args() -> Args {
 
     let config = config::load().unwrap_or_else(|error| {
         eprintln!("error: {error}");
-        process::exit(2);
+        process::exit(1);
     });
     if !source_set
         && let Some(source) = config.source().unwrap_or_else(|error| {
             eprintln!("error: {error}");
-            process::exit(2);
+            process::exit(1);
         })
     {
         args.source = source;
     }
     if !lang_set && let Some(lang) = config.lang {
+        let lang = lang.trim().to_lowercase();
+        if let Err(error) = sources::validate_lang(&lang) {
+            eprintln!("error: {error}");
+            process::exit(1);
+        }
         args.lang = lang;
     }
     if !cpm_set && let Some(cpm) = config.cpm {
@@ -241,12 +246,34 @@ fn extra_pause_ms(word: &str) -> u64 {
     }
 }
 
-fn print_slowly<W: Write>(out: &mut W, text: &str, cpm: Option<u64>) -> io::Result<()> {
-    let width = env::var("COLUMNS")
+fn display_width() -> usize {
+    env::var("COLUMNS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(DEFAULT_WIDTH)
-        .max(20);
+        .max(20)
+}
+
+fn wrap_paragraph(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+fn print_slowly<W: Write>(out: &mut W, text: &str, cpm: Option<u64>) -> io::Result<()> {
+    let width = display_width();
 
     let per_character = cpm.map(|cpm| Duration::from_millis((60_000 / cpm).max(1)));
     let mut column = 0usize;
@@ -337,20 +364,18 @@ fn main() {
                 if args.no_pager || args.cpm.is_some() {
                     let stdout = io::stdout();
                     let mut out = stdout.lock();
-                    writeln!(
-                        out,
-                        "{}\n",
-                        theme.paint(Role::Heading, &sanitize(&article.title))
-                    )?;
+                    for line in wrap_paragraph(&sanitize(&article.title), display_width()) {
+                        writeln!(out, "{}", theme.paint(Role::Heading, &line))?;
+                    }
+                    writeln!(out)?;
                     return print_slowly(&mut out, &sanitize(&article.text), args.cpm);
                 }
 
                 let mut buffer = Vec::new();
-                writeln!(
-                    buffer,
-                    "{}\n",
-                    theme.paint(Role::Heading, &sanitize(&article.title))
-                )?;
+                for line in wrap_paragraph(&sanitize(&article.title), display_width()) {
+                    writeln!(buffer, "{}", theme.paint(Role::Heading, &line))?;
+                }
+                writeln!(buffer)?;
                 print_slowly(&mut buffer, &sanitize(&article.text), None)?;
                 let text = String::from_utf8_lossy(&buffer);
                 pager::page(&text, theme.enabled())

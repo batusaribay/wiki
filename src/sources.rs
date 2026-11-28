@@ -20,17 +20,52 @@ const WIKIHOW_SEARCH: &str = "https://www.wikihow.com/wikiHowTo?search=";
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(40);
 
 static BROWSER: LazyLock<Option<String>> = LazyLock::new(|| {
-    [
-        "chromium",
-        "chromium-browser",
-        "google-chrome",
-        "google-chrome-stable",
-        "brave",
-        "brave-browser",
-        "microsoft-edge",
+    let mut candidates: Vec<String> = [
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/brave-browser",
+        "/usr/bin/microsoft-edge",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
     ]
     .into_iter()
-    .find(|candidate| {
+    .map(str::to_string)
+    .collect();
+    for variable in ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"] {
+        if let Some(root) = std::env::var_os(variable) {
+            let root = PathBuf::from(root);
+            candidates.push(
+                root.join("Google/Chrome/Application/chrome.exe")
+                    .display()
+                    .to_string(),
+            );
+            candidates.push(
+                root.join("Microsoft/Edge/Application/msedge.exe")
+                    .display()
+                    .to_string(),
+            );
+        }
+    }
+    candidates.extend(
+        [
+            "chromium",
+            "chromium-browser",
+            "google-chrome",
+            "google-chrome-stable",
+            "brave",
+            "brave-browser",
+            "microsoft-edge",
+            "chrome.exe",
+            "msedge.exe",
+        ]
+        .into_iter()
+        .map(str::to_string),
+    );
+    candidates.into_iter().find(|candidate| {
         Command::new(candidate)
             .arg("--version")
             .stdout(Stdio::null())
@@ -38,7 +73,6 @@ static BROWSER: LazyLock<Option<String>> = LazyLock::new(|| {
             .status()
             .is_ok_and(|status| status.success())
     })
-    .map(ToOwned::to_owned)
 });
 
 static RESULT_LINK: LazyLock<Selector> =
@@ -415,7 +449,7 @@ fn read_limited(path: &Path) -> Result<String, String> {
     read_capped(file, MAX_RESPONSE_BYTES, "browser output")
 }
 
-fn validate_lang(lang: &str) -> Result<(), String> {
+pub fn validate_lang(lang: &str) -> Result<(), String> {
     let valid = !lang.is_empty()
         && lang.len() <= 16
         && lang

@@ -27,7 +27,7 @@ fn boolean_flags_reject_values() {
 #[test]
 fn option_terminator_allows_hyphenated_queries() {
     let out = wiki(&["--lang", "../evil", "--", "--help"]);
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("invalid Wikipedia language code"));
 }
 

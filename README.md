@@ -34,7 +34,7 @@ connect timeout, a 60-second overall timeout, and a 16 MiB response cap.
 ## Usage
 
 ```text
-wiki [OPTIONS] <QUERY>
+wiki [OPTIONS] <QUERY>...
 
 Options:
   -s, --source <NAME>  Source: wikipedia, itsfoss, or wikihow (default: wikipedia)
@@ -64,7 +64,9 @@ matching article, and wikiHow requires Chromium or Chrome.
 
 ## Config
 
-Optional. Reads `~/.config/wiki/config.toml` if present. Flags override the file; defaults apply otherwise.
+Optional. Reads `~/.config/wiki/config.toml` if present, or
+`%APPDATA%\wiki\config.toml` on Windows. Flags override the file; defaults
+apply otherwise.
 
 ```toml
 source = "wikipedia"
@@ -74,7 +76,7 @@ lang = "en"
 # cpm = 1200
 ```
 
-## Install
+## Installation
 
 **Requirements:** Rust 1.88+, `git`, and Chromium or Chrome for
 `--source wikihow`.
