@@ -10,7 +10,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use sources::{Source, fetch};
-use theme::{ColorMode, Role, Theme};
+use theme::{Role, Theme};
 
 const DEFAULT_WIDTH: usize = 80;
 const DEFAULT_CPM: u64 = 1200;
@@ -23,7 +23,6 @@ struct Args {
     source: Source,
     json: bool,
     no_pager: bool,
-    color: ColorMode,
 }
 
 fn usage(code: i32) -> ! {
@@ -38,7 +37,6 @@ Options:
   -l, --lang <CODE>    Wikipedia language code (default: en)
       --json           Print the article as JSON
       --no-pager       Print formatted text without paging it
-      --color <WHEN>   Color: auto, always, or never (default: auto)
   -h, --help           Print help
   -V, --version        Print version
 ";
@@ -84,7 +82,6 @@ fn parse_args() -> Args {
         source: Source::Wikipedia,
         json: false,
         no_pager: false,
-        color: ColorMode::Auto,
     };
     let mut words = Vec::new();
     let mut source_set = false;
@@ -132,14 +129,6 @@ fn parse_args() -> Args {
             "--no-pager" => {
                 reject_flag_value(&flag, &inline);
                 args.no_pager = true;
-            }
-            "--color" => {
-                let value = take_value("--color");
-                args.color = ColorMode::parse(&value).unwrap_or_else(|| {
-                    eprintln!("error: unknown color mode: {value}");
-                    eprintln!("available modes: auto, always, never");
-                    usage(2);
-                });
             }
             "-s" | "--source" => {
                 let value = take_value("--source");
@@ -343,7 +332,7 @@ fn main() {
                 finish_output(result);
                 return;
             }
-            let theme = Theme::from_env(args.color);
+            let theme = Theme::from_env();
             let result = (|| -> io::Result<()> {
                 if args.no_pager || args.cpm.is_some() {
                     let stdout = io::stdout();

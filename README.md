@@ -43,7 +43,6 @@ Options:
   -l, --lang <CODE>    Wikipedia language code (default: en)
       --json           Print the article as JSON
       --no-pager       Print formatted text without paging it
-      --color <WHEN>   Color output: auto, always, or never [default: auto]
   -h, --help           Print help
   -V, --version        Print version
 ```
