@@ -1,5 +1,5 @@
 mod config;
-mod pager;
+mod output;
 mod sources;
 mod theme;
 
@@ -13,16 +13,17 @@ use sources::{Source, fetch};
 use theme::{Role, Theme};
 
 const DEFAULT_WIDTH: usize = 80;
-const DEFAULT_CPM: u64 = 1200;
+const SLOW_CPM: u64 = 1200;
 
 struct Args {
     query: String,
-    cpm: Option<u64>,
     full: bool,
     lang: String,
     source: Source,
     json: bool,
-    no_pager: bool,
+    pager: bool,
+    editor: bool,
+    slow: bool,
 }
 
 fn usage(code: i32) -> ! {
@@ -32,11 +33,12 @@ Usage: wiki [OPTIONS] <QUERY>...
 
 Options:
   -s, --source <NAME>  Source: wikipedia, itsfoss, or wikihow (default: wikipedia)
-      --cpm <N>        Reading speed in characters per minute (default: 1200 when the value is omitted)
   -f, --full           Print the whole Wikipedia article, not just the intro
   -l, --lang <CODE>    Wikipedia language code (default: en)
       --json           Print the article as JSON
-      --no-pager       Print formatted text without paging it
+      --pager          Page output through less
+      --editor         Open output in $EDITOR
+      --slow           Print output at 1200 characters per minute
   -h, --help           Print help
   -V, --version        Print version
 ";
@@ -73,20 +75,19 @@ fn parse_args() -> Args {
     if raw_args.is_empty() {
         usage(0);
     }
-    let raw_args = with_default_cpm(raw_args);
     let mut args = Args {
         query: String::new(),
-        cpm: None,
         full: false,
         lang: "en".to_string(),
         source: Source::Wikipedia,
         json: false,
-        no_pager: false,
+        pager: false,
+        editor: false,
+        slow: false,
     };
     let mut words = Vec::new();
     let mut source_set = false;
     let mut lang_set = false;
-    let mut cpm_set = false;
     let mut argv = raw_args.into_iter();
 
     while let Some(arg) = argv.next() {
@@ -126,9 +127,17 @@ fn parse_args() -> Args {
                 reject_flag_value(&flag, &inline);
                 args.json = true;
             }
-            "--no-pager" => {
+            "--pager" => {
                 reject_flag_value(&flag, &inline);
-                args.no_pager = true;
+                args.pager = true;
+            }
+            "--editor" => {
+                reject_flag_value(&flag, &inline);
+                args.editor = true;
+            }
+            "--slow" => {
+                reject_flag_value(&flag, &inline);
+                args.slow = true;
             }
             "-s" | "--source" => {
                 let value = take_value("--source");
@@ -138,19 +147,6 @@ fn parse_args() -> Args {
                     usage(2);
                 });
                 source_set = true;
-            }
-            "--cpm" => {
-                let value = take_value("--cpm");
-                let cpm = value.parse().unwrap_or_else(|_| {
-                    eprintln!("error: --cpm must be a number");
-                    usage(2);
-                });
-                if cpm == 0 {
-                    eprintln!("error: --cpm must be greater than 0");
-                    usage(2);
-                }
-                args.cpm = Some(cpm);
-                cpm_set = true;
             }
             "-l" | "--lang" => {
                 args.lang = take_value("--lang").to_lowercase();
@@ -170,6 +166,19 @@ fn parse_args() -> Args {
 
     args.query = words.join(" ");
     if args.query.trim().is_empty() {
+        usage(2);
+    }
+    if [args.pager, args.editor, args.slow]
+        .iter()
+        .filter(|on| **on)
+        .count()
+        > 1
+    {
+        eprintln!("error: --pager, --editor, and --slow are mutually exclusive");
+        usage(2);
+    }
+    if args.json && (args.pager || args.editor || args.slow) {
+        eprintln!("error: --json cannot be combined with an output mode");
         usage(2);
     }
 
@@ -193,32 +202,7 @@ fn parse_args() -> Args {
         }
         args.lang = lang;
     }
-    if !cpm_set && let Some(cpm) = config.cpm {
-        args.cpm = Some(cpm);
-    }
     args
-}
-
-/// A bare `--cpm` asks for the default speed. Without this rewrite the parser
-/// would consume the next word, which is usually the query.
-fn with_default_cpm(args: Vec<String>) -> Vec<String> {
-    let mut out = Vec::with_capacity(args.len());
-    let mut iter = args.into_iter().peekable();
-
-    while let Some(arg) = iter.next() {
-        if arg == "--cpm" {
-            let numeric = iter.peek().is_some_and(|next| next.parse::<u64>().is_ok());
-            if numeric {
-                out.push(arg);
-            } else {
-                out.push(format!("--cpm={DEFAULT_CPM}"));
-            }
-        } else {
-            out.push(arg);
-        }
-    }
-
-    out
 }
 
 fn sanitize(text: &str) -> String {
@@ -233,17 +217,6 @@ fn sanitize(text: &str) -> String {
             }
         })
         .collect()
-}
-
-fn extra_pause_ms(word: &str) -> u64 {
-    let word = word.trim_end_matches(['"', '\'', ')', ']', '”', '’']);
-    if word.ends_with('.') || word.ends_with('!') || word.ends_with('?') {
-        220
-    } else if word.ends_with(',') || word.ends_with(';') || word.ends_with(':') {
-        110
-    } else {
-        0
-    }
 }
 
 fn display_width() -> usize {
@@ -307,20 +280,11 @@ fn print_slowly<W: Write>(out: &mut W, text: &str, cpm: Option<u64>) -> io::Resu
                     sleep(delay);
                 }
             }
-
-            if per_character.is_some() {
-                out.flush()?;
-                sleep(Duration::from_millis(extra_pause_ms(word)));
-            }
         }
 
         writeln!(out)?;
         out.flush()?;
         column = 0;
-
-        if per_character.is_some() {
-            sleep(Duration::from_millis(450));
-        }
     }
     Ok(())
 }
@@ -359,26 +323,36 @@ fn main() {
                 finish_output(result);
                 return;
             }
-            let theme = Theme::from_env();
+            let mode = output::Mode::resolve(args.pager, args.editor, args.slow)
+                .unwrap_or(output::Mode::Stdout);
+            let theme = if mode.decorated() {
+                Theme::from_env()
+            } else {
+                Theme::plain()
+            };
             let result = (|| -> io::Result<()> {
-                if args.no_pager || args.cpm.is_some() {
-                    let stdout = io::stdout();
-                    let mut out = stdout.lock();
-                    for line in wrap_paragraph(&sanitize(&article.title), display_width()) {
-                        writeln!(out, "{}", theme.paint(Role::Heading, &line))?;
+                match mode {
+                    output::Mode::Pager | output::Mode::Editor => {
+                        let mut buffer = Vec::new();
+                        for line in wrap_paragraph(&sanitize(&article.title), display_width()) {
+                            writeln!(buffer, "{}", theme.paint(Role::Heading, &line))?;
+                        }
+                        writeln!(buffer)?;
+                        print_slowly(&mut buffer, &sanitize(&article.text), None)?;
+                        let text = String::from_utf8_lossy(&buffer);
+                        output::write(&text, mode)
                     }
-                    writeln!(out)?;
-                    return print_slowly(&mut out, &sanitize(&article.text), args.cpm);
+                    output::Mode::Stdout | output::Mode::Slow => {
+                        let stdout = io::stdout();
+                        let mut out = stdout.lock();
+                        for line in wrap_paragraph(&sanitize(&article.title), display_width()) {
+                            writeln!(out, "{}", theme.paint(Role::Heading, &line))?;
+                        }
+                        writeln!(out)?;
+                        let cpm = (mode == output::Mode::Slow).then_some(SLOW_CPM);
+                        print_slowly(&mut out, &sanitize(&article.text), cpm)
+                    }
                 }
-
-                let mut buffer = Vec::new();
-                for line in wrap_paragraph(&sanitize(&article.title), display_width()) {
-                    writeln!(buffer, "{}", theme.paint(Role::Heading, &line))?;
-                }
-                writeln!(buffer)?;
-                print_slowly(&mut buffer, &sanitize(&article.text), None)?;
-                let text = String::from_utf8_lossy(&buffer);
-                pager::page(&text, theme.enabled())
             })();
             finish_output(result);
         }
@@ -396,15 +370,6 @@ mod tests {
     #[test]
     fn sanitize_strips_control_characters_but_keeps_newlines() {
         assert_eq!(sanitize("a\u{1b}[31mred\nnext\ttab"), "a [31mred\nnext tab");
-    }
-
-    #[test]
-    fn pauses_after_punctuation() {
-        assert_eq!(extra_pause_ms("word"), 0);
-        assert_eq!(extra_pause_ms("word,"), 110);
-        assert_eq!(extra_pause_ms("word."), 220);
-        assert_eq!(extra_pause_ms("word!\""), 220);
-        assert_eq!(extra_pause_ms("\"word?\""), 220);
     }
 
     #[test]
@@ -426,21 +391,5 @@ mod tests {
     #[test]
     fn broken_pipes_are_not_output_errors() {
         finish_output(Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed")));
-    }
-
-    #[test]
-    fn bare_cpm_uses_the_default_speed() {
-        assert_eq!(
-            with_default_cpm(vec!["--cpm".into(), "rust".into()]),
-            vec!["--cpm=1200".to_string(), "rust".to_string()]
-        );
-        assert_eq!(
-            with_default_cpm(vec!["rust".into(), "--cpm".into()]),
-            vec!["rust".to_string(), "--cpm=1200".to_string()]
-        );
-        assert_eq!(
-            with_default_cpm(vec!["--cpm".into(), "600".into(), "rust".into()]),
-            vec!["--cpm".to_string(), "600".to_string(), "rust".to_string()]
-        );
     }
 }
