@@ -23,11 +23,26 @@ steps, tips, and warnings.
 
 Text prints immediately by default. `--pager` uses `$PAGER`, or less when it is
 unset, and `--slow` prints at 1200 characters per minute, one character every
-`60000 / 1200` milliseconds. The two flags are mutually exclusive. Lines
-wrap to `COLUMNS`, or 80 when it is unset. `--json` returns the source, query,
-title, and extracted text for scripts. TLS is handled by `rustls`, with a
-10-second connect timeout, a 60-second overall timeout, and a 16 MiB response
-cap.
+`60000 / 1200` milliseconds. The two flags are mutually exclusive, and
+`--pager` needs a terminal: it exits 2 when stdout is a pipe.
+
+`--search` lists matching Wikipedia articles with a one-line extract and URL
+instead of opening the first hit; `--limit` sets how many, from 1 to 50. A
+Wikipedia article URL works as the query, so a link from a browser can be
+pasted as is, and the language comes from the URL. `--sections` lists the
+headings of an article, and `--section NAME` prints one of them.
+
+`--discover` prints today's featured Wikipedia article plus the day's most-read
+titles and historical events, for when there is no query in mind.
+
+Responses are cached under `$XDG_CACHE_HOME/wiki` (or the platform cache
+directory) for an hour; `--no-cache` fetches fresh data.
+
+Lines wrap to `COLUMNS`, or 80 when it is unset. Most shells keep `COLUMNS` as a
+private variable instead of exporting it, so pass it explicitly, as in
+`COLUMNS=100 wiki serendipity`. `--json` returns the source, query, language,
+title, text, and URL for scripts. TLS is handled by `rustls`, with a 10-second
+connect timeout, a 60-second overall timeout, and a 16 MiB response cap.
 
 ## Usage
 
@@ -38,15 +53,26 @@ Options:
   -s, --source <NAME>  Source: wikipedia, itsfoss, or wikihow (default: wikipedia)
   -f, --full           Print the whole Wikipedia article, not just the intro
   -l, --lang <CODE>    Wikipedia language code (default: en)
+  -n, --limit <N>      Results for --search, 1-50 (default: 10)
+      --search         List matching articles instead of reading the first
+      --sections       List the section headings of an article
+      --section <NAME> Print one section of an article
+      --discover       Read today's featured Wikipedia article
       --json           Print the article as JSON
       --pager          Page output through $PAGER, or less
       --slow           Print output at 1200 characters per minute
+      --no-cache       Fetch fresh responses instead of using the cache
   -h, --help           Print help
   -V, --version        Print version
 ```
 
 ```bash
 wiki rust programming language
+wiki --search rust
+wiki --sections "history of the bicycle"
+wiki --section history "history of the bicycle"
+wiki --discover
+wiki 'https://en.wikipedia.org/wiki/Rust_(programming_language)'
 wiki --slow alan turing
 wiki --full history of the bicycle
 wiki --lang tr kedi
@@ -57,8 +83,9 @@ COLUMNS=100 wiki serendipity
 
 ## Notes
 
-`--full` applies only to Wikipedia. It's FOSS and wikiHow return their best
-matching article, and wikiHow requires Chromium or Chrome.
+`--full`, `--lang`, `--search`, `--sections`, `--section`, and `--discover`
+apply only to Wikipedia. It's FOSS and wikiHow return their best matching
+article, and wikiHow requires Chromium or Chrome.
 
 ## Config
 

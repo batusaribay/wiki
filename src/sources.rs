@@ -9,6 +9,8 @@ use scraper::node::Node;
 use scraper::{ElementRef, Html, Selector};
 use serde_json::Value;
 
+use crate::cache::Cache;
+
 const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 const USER_AGENT: &str = concat!(
     "wiki/",
@@ -94,9 +96,27 @@ static TIPS: LazyLock<Selector> =
 static WARNINGS: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("#warnings li").expect("valid warnings selector"));
 
+#[derive(Debug)]
 pub struct Article {
     pub title: String,
     pub text: String,
+    pub url: String,
+}
+
+#[derive(Debug)]
+pub struct SearchHit {
+    pub title: String,
+    pub description: String,
+    pub url: String,
+}
+
+#[derive(Debug)]
+pub struct Discovery {
+    pub date: String,
+    pub article: Article,
+    pub most_read: Vec<String>,
+    pub did_you_know: Vec<String>,
+    pub on_this_day: Vec<(i64, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,21 +147,153 @@ impl Source {
     }
 }
 
-pub fn fetch(source: Source, query: &str, lang: &str, full: bool) -> Result<Article, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout(Duration::from_secs(60))
-        .user_agent(USER_AGENT)
-        .build();
+pub fn fetch(
+    source: Source,
+    query: &str,
+    lang: &str,
+    full: bool,
+    cache: &Cache,
+) -> Result<Article, String> {
+    let agent = client();
 
     match source {
-        Source::Wikipedia => wikipedia(&agent, query, lang, full),
-        Source::ItsFoss => its_foss(&agent, query),
+        Source::Wikipedia => wikipedia(&agent, query, lang, full, cache),
+        Source::ItsFoss => its_foss(&agent, query, cache),
         Source::WikiHow => wiki_how(query),
     }
 }
 
-fn get(agent: &ureq::Agent, url: &str) -> Result<String, String> {
+pub fn search(
+    query: &str,
+    lang: &str,
+    limit: usize,
+    cache: &Cache,
+) -> Result<Vec<SearchHit>, String> {
+    validate_lang(lang)?;
+    let url = format!(
+        "https://{lang}.wikipedia.org/w/api.php?action=query&generator=search\
+         &gsrsearch={}&gsrlimit={limit}&prop=extracts|info&exintro=1&exsentences=1\
+         &explaintext=1&inprop=url&format=json&redirects=1",
+        urlencode(query),
+    );
+    let body = get(&client(), &url, cache)?;
+    parse_wikipedia_search(&body)
+}
+
+pub fn article_by_title(
+    lang: &str,
+    title: &str,
+    full: bool,
+    cache: &Cache,
+) -> Result<Article, String> {
+    wikipedia_by_title(&client(), lang, title, full, cache)
+}
+
+pub fn discover(lang: &str, full: bool, cache: &Cache) -> Result<Discovery, String> {
+    validate_lang(lang)?;
+    let (year, month, day) = utc_date();
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    let url = format!(
+        "https://api.wikimedia.org/feed/v1/wikipedia/{lang}/featured/{year:04}/{month:02}/{day:02}"
+    );
+    let body = get(&client(), &url, cache)?;
+    let json: Value =
+        serde_json::from_str(&body).map_err(|e| format!("could not parse response: {e}"))?;
+
+    let featured = json
+        .get("tfa")
+        .ok_or_else(|| format!("no featured article for {date}"))?;
+    let title = featured["titles"]["normalized"]
+        .as_str()
+        .or_else(|| featured["titles"]["canonical"].as_str())
+        .ok_or_else(|| format!("the featured article for {date} has no title"))?
+        .to_string();
+    let page_url = featured["content_urls"]["desktop"]["page"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+
+    let article = if full {
+        wikipedia_by_title(&client(), lang, &title, true, cache)?
+    } else {
+        let text = featured["extract"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if text.is_empty() {
+            return Err(format!("the featured article for {date} has no text"));
+        }
+        Article {
+            title: title.clone(),
+            text,
+            url: page_url,
+        }
+    };
+
+    let most_read = json["mostread"]["articles"]
+        .as_array()
+        .map(|articles| {
+            articles
+                .iter()
+                .filter_map(|article| article["titles"]["normalized"].as_str())
+                .filter(|candidate| *candidate != title)
+                .take(3)
+                .map(ToOwned::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let did_you_know = json["didyouknow"]["items"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item["text"].as_str())
+                .take(3)
+                .map(ToOwned::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let on_this_day = json["onthisday"]["events"]
+        .as_array()
+        .map(|events| {
+            events
+                .iter()
+                .filter_map(|event| {
+                    Some((
+                        event["year"].as_i64().unwrap_or(0),
+                        event["text"].as_str()?.to_string(),
+                    ))
+                })
+                .take(3)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(Discovery {
+        date,
+        article,
+        most_read,
+        did_you_know,
+        on_this_day,
+    })
+}
+
+fn client() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .user_agent(USER_AGENT)
+        .build()
+}
+
+fn get(agent: &ureq::Agent, url: &str, cache: &Cache) -> Result<String, String> {
+    if let Some(body) = cache.get(url) {
+        return Ok(body);
+    }
+
     let response = agent
         .get(url)
         .call()
@@ -152,6 +304,7 @@ fn get(agent: &ureq::Agent, url: &str) -> Result<String, String> {
         return Err("the server returned an empty response".to_string());
     }
 
+    cache.put(url, &body);
     Ok(body)
 }
 
@@ -167,55 +320,101 @@ fn read_capped(reader: impl Read, limit: u64, description: &str) -> Result<Strin
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn wikipedia(agent: &ureq::Agent, query: &str, lang: &str, full: bool) -> Result<Article, String> {
+fn wikipedia(
+    agent: &ureq::Agent,
+    query: &str,
+    lang: &str,
+    full: bool,
+    cache: &Cache,
+) -> Result<Article, String> {
     validate_lang(lang)?;
     let url = format!(
-        "https://{}.wikipedia.org/w/api.php?action=query&generator=search\
-         &gsrsearch={}&gsrlimit=1&prop=extracts{}&explaintext=1&format=json&redirects=1",
-        lang,
+        "https://{lang}.wikipedia.org/w/api.php?action=query&generator=search\
+         &gsrsearch={}&gsrlimit=1&prop=extracts|info{}&explaintext=1\
+         &inprop=url&format=json&redirects=1",
         urlencode(query),
         if full { "" } else { "&exintro=1" },
     );
 
-    let body = get(agent, &url)?;
+    let body = get(agent, &url, cache)?;
+    parse_wikipedia_article(&body, query)
+}
+
+fn wikipedia_by_title(
+    agent: &ureq::Agent,
+    lang: &str,
+    title: &str,
+    full: bool,
+    cache: &Cache,
+) -> Result<Article, String> {
+    validate_lang(lang)?;
+    let url = format!(
+        "https://{lang}.wikipedia.org/w/api.php?action=query&titles={}\
+         &prop=extracts|info{}&explaintext=1&inprop=url&format=json&redirects=1",
+        urlencode(title),
+        if full { "" } else { "&exintro=1" },
+    );
+
+    let body = get(agent, &url, cache)?;
+    parse_wikipedia_article(&body, title)
+}
+
+fn parse_wikipedia_article(body: &str, query: &str) -> Result<Article, String> {
     let json: Value =
-        serde_json::from_str(&body).map_err(|e| format!("could not parse response: {e}"))?;
+        serde_json::from_str(body).map_err(|e| format!("could not parse response: {e}"))?;
+    let missing = || format!("no wikipedia article found for \"{query}\"");
 
-    let pages = json["query"]["pages"]
-        .as_object()
-        .ok_or_else(|| format!("no wikipedia article found for \"{query}\""))?;
-
-    let page = pages
-        .values()
-        .next()
-        .ok_or_else(|| format!("no wikipedia article found for \"{query}\""))?;
+    let pages = json["query"]["pages"].as_object().ok_or_else(missing)?;
+    let page = pages.values().next().ok_or_else(missing)?;
+    if page.get("missing").is_some() {
+        return Err(missing());
+    }
 
     let title = page["title"].as_str().unwrap_or("untitled").to_string();
     let text = page["extract"].as_str().unwrap_or("").trim().to_string();
+    let url = page["fullurl"].as_str().unwrap_or("").to_string();
 
     if text.is_empty() {
         return Err(format!("article \"{title}\" has no readable text"));
     }
 
-    Ok(Article { title, text })
+    Ok(Article { title, text, url })
 }
 
-fn its_foss(agent: &ureq::Agent, query: &str) -> Result<Article, String> {
-    let page = get(agent, ITSFOSS_HOME)?;
-    let document = Html::parse_document(&page);
-    let api = html_attribute(&document, "data-api")
-        .filter(|api| api.starts_with("https://itsfoss.com/"))
-        .ok_or("could not find the It's FOSS content API")?;
-    let api = if api.ends_with('/') {
-        api.to_string()
-    } else {
-        format!("{api}/")
+fn parse_wikipedia_search(body: &str) -> Result<Vec<SearchHit>, String> {
+    let json: Value =
+        serde_json::from_str(body).map_err(|e| format!("could not parse response: {e}"))?;
+    let Some(pages) = json["query"]["pages"].as_object() else {
+        return Ok(Vec::new());
     };
-    let key = html_attribute(&document, "data-key")
-        .ok_or("could not find the It's FOSS content API key")?;
 
-    let index_url = format!("{api}search-index/posts/?key={}", urlencode(key));
-    let index = get(agent, &index_url)?;
+    let mut hits: Vec<(u64, SearchHit)> = pages
+        .values()
+        .filter_map(|page| {
+            if page.get("missing").is_some() {
+                return None;
+            }
+            Some((
+                page["index"].as_u64().unwrap_or(u64::MAX),
+                SearchHit {
+                    title: page["title"].as_str()?.to_string(),
+                    description: page["extract"].as_str().unwrap_or("").trim().to_string(),
+                    url: page["fullurl"].as_str().unwrap_or("").to_string(),
+                },
+            ))
+        })
+        .collect();
+
+    hits.sort_by_key(|(index, _)| *index);
+    Ok(hits.into_iter().map(|(_, hit)| hit).collect())
+}
+
+fn its_foss(agent: &ureq::Agent, query: &str, cache: &Cache) -> Result<Article, String> {
+    let page = get(agent, ITSFOSS_HOME, cache)?;
+    let (api, key) = parse_itsfoss_home(&page)?;
+
+    let index_url = format!("{api}search-index/posts/?key={}", urlencode(&key));
+    let index = get(agent, &index_url, cache)?;
     let index: Value =
         serde_json::from_str(&index).map_err(|e| format!("could not parse search results: {e}"))?;
     let posts = index["posts"]
@@ -231,23 +430,43 @@ fn its_foss(agent: &ureq::Agent, query: &str) -> Result<Article, String> {
     let post_url = format!(
         "{api}posts/{}/?key={}&formats=plaintext",
         urlencode(id),
-        urlencode(key)
+        urlencode(&key)
     );
-    let body = get(agent, &post_url)?;
-    let post: Value =
-        serde_json::from_str(&body).map_err(|e| format!("could not parse article: {e}"))?;
-    let post = post["posts"]
+    let body = get(agent, &post_url, cache)?;
+    parse_itsfoss_post(&body)
+}
+
+fn parse_itsfoss_home(page: &str) -> Result<(String, String), String> {
+    let document = Html::parse_document(page);
+    let api = html_attribute(&document, "data-api")
+        .filter(|api| api.starts_with("https://itsfoss.com/"))
+        .ok_or("could not find the It's FOSS content API")?;
+    let api = if api.ends_with('/') {
+        api.to_string()
+    } else {
+        format!("{api}/")
+    };
+    let key = html_attribute(&document, "data-key")
+        .ok_or("could not find the It's FOSS content API key")?;
+    Ok((api, key.to_string()))
+}
+
+fn parse_itsfoss_post(body: &str) -> Result<Article, String> {
+    let json: Value =
+        serde_json::from_str(body).map_err(|e| format!("could not parse article: {e}"))?;
+    let post = json["posts"]
         .get(0)
         .ok_or("It's FOSS returned no article")?;
 
     let title = post["title"].as_str().unwrap_or("untitled").to_string();
     let text = post["plaintext"].as_str().unwrap_or("").trim().to_string();
+    let url = post["url"].as_str().unwrap_or("").to_string();
 
     if text.is_empty() {
         return Err(format!("article \"{title}\" has no readable text"));
     }
 
-    Ok(Article { title, text })
+    Ok(Article { title, text, url })
 }
 
 fn best_post<'a>(posts: &'a [Value], query: &str) -> Option<&'a Value> {
@@ -363,7 +582,9 @@ fn wiki_how(query: &str) -> Result<Article, String> {
         .ok_or_else(|| format!("no wikiHow article found for \"{query}\""))?;
 
     let page = browser_html(&article_url)?;
-    parse_wikihow_article(&page)
+    let mut article = parse_wikihow_article(&page)?;
+    article.url = article_url;
+    Ok(article)
 }
 
 fn browser_html(url: &str) -> Result<String, String> {
@@ -463,6 +684,72 @@ pub fn validate_lang(lang: &str) -> Result<(), String> {
     } else {
         Err(format!("invalid Wikipedia language code \"{lang}\""))
     }
+}
+
+/// Turn a Wikipedia article URL into its language and title.
+pub fn wikipedia_url_target(query: &str) -> Option<(String, String)> {
+    let query = query.trim();
+    let rest = query
+        .strip_prefix("https://")
+        .or_else(|| query.strip_prefix("http://"))?;
+    let (host, path) = rest.split_once('/')?;
+    let lang = host.strip_suffix(".wikipedia.org")?.to_string();
+    validate_lang(&lang).ok()?;
+
+    let path = path.strip_prefix("wiki/")?;
+    let path = path.split(['?', '#']).next()?;
+    let title = percent_decode(path)?.replace('_', " ");
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return None;
+    }
+    Some((lang, title))
+}
+
+fn percent_decode(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = bytes.get(index + 1..index + 3)?;
+            let hex = std::str::from_utf8(hex).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+
+    String::from_utf8(out).ok()
+}
+
+fn utc_date() -> (i64, u32, u32) {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    civil_from_days((seconds / 86_400) as i64)
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = (day_of_year - (153 * month_prime + 2) / 5 + 1) as u32;
+    let month = (if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    }) as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
 fn run_with_timeout(mut command: Command, timeout: Duration) -> Result<(), String> {
@@ -585,7 +872,11 @@ fn parse_wikihow_article(page: &str) -> Result<Article, String> {
         return Err("wikiHow returned no readable text".to_string());
     }
 
-    Ok(Article { title, text })
+    Ok(Article {
+        title,
+        text,
+        url: String::new(),
+    })
 }
 
 fn push_part(parts: &mut Vec<String>, text: String) {
@@ -920,5 +1211,101 @@ mod tests {
     #[test]
     fn urlencode_keeps_unreserved_characters() {
         assert_eq!(urlencode("AZaz09-_.~"), "AZaz09-_.~");
+    }
+
+    #[test]
+    fn parses_a_wikipedia_article() {
+        let body = r#"{"query":{"pages":{"42":{"pageid":42,"title":"Rust","extract":" Rust is an oxide. ","fullurl":"https://en.wikipedia.org/wiki/Rust"}}}}"#;
+        let article = parse_wikipedia_article(body, "rust").expect("a parsed article");
+        assert_eq!(article.title, "Rust");
+        assert_eq!(article.text, "Rust is an oxide.");
+        assert_eq!(article.url, "https://en.wikipedia.org/wiki/Rust");
+    }
+
+    #[test]
+    fn missing_wikipedia_pages_are_errors() {
+        let body = r#"{"query":{"pages":{"-1":{"title":"Nope","missing":""}}}}"#;
+        let error = parse_wikipedia_article(body, "nope").unwrap_err();
+        assert!(error.contains("no wikipedia article found for \"nope\""));
+    }
+
+    #[test]
+    fn wikipedia_responses_without_pages_are_errors() {
+        let body = r#"{"batchcomplete":""}"#;
+        assert!(parse_wikipedia_article(body, "nope").is_err());
+    }
+
+    #[test]
+    fn parses_search_results_in_rank_order() {
+        let body = r#"{"query":{"pages":{
+            "2":{"index":2,"title":"Rust (programming language)","extract":"A language","fullurl":"https://en.wikipedia.org/wiki/Rust_(programming_language)"},
+            "1":{"index":1,"title":"Rust","extract":"An oxide","fullurl":"https://en.wikipedia.org/wiki/Rust"}
+        }}}"#;
+        let hits = parse_wikipedia_search(body).expect("parsed search results");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].title, "Rust");
+        assert_eq!(hits[0].description, "An oxide");
+        assert_eq!(hits[1].title, "Rust (programming language)");
+    }
+
+    #[test]
+    fn an_empty_search_is_not_an_error() {
+        let hits = parse_wikipedia_search(r#"{"batchcomplete":""}"#).expect("empty results");
+        assert!(hits.is_empty());
+    }
+
+    #[test]
+    fn parses_itsfoss_pages() {
+        let home = r#"<div data-api="https://itsfoss.com/ghost/api/content" data-key="abc"></div>"#;
+        let (api, key) = parse_itsfoss_home(home).expect("api details");
+        assert_eq!(api, "https://itsfoss.com/ghost/api/content/");
+        assert_eq!(key, "abc");
+
+        let post = r#"{"posts":[{"title":"Linux Mint","plaintext":"Body\n","url":"https://itsfoss.com/linux-mint/"}]}"#;
+        let article = parse_itsfoss_post(post).expect("a parsed post");
+        assert_eq!(article.title, "Linux Mint");
+        assert_eq!(article.text, "Body");
+        assert_eq!(article.url, "https://itsfoss.com/linux-mint/");
+    }
+
+    #[test]
+    fn reads_wikipedia_urls() {
+        assert_eq!(
+            wikipedia_url_target("https://en.wikipedia.org/wiki/Rust_(programming_language)"),
+            Some(("en".to_string(), "Rust (programming language)".to_string()))
+        );
+        assert_eq!(
+            wikipedia_url_target("https://tr.wikipedia.org/wiki/Kedi"),
+            Some(("tr".to_string(), "Kedi".to_string()))
+        );
+        assert_eq!(
+            wikipedia_url_target("https://en.wikipedia.org/wiki/C%2B%2B"),
+            Some(("en".to_string(), "C++".to_string()))
+        );
+        assert_eq!(wikipedia_url_target("https://example.com/wiki/Rust"), None);
+        assert_eq!(wikipedia_url_target("rust"), None);
+        assert_eq!(wikipedia_url_target("https://en.wikipedia.org/wiki/"), None);
+        assert_eq!(
+            wikipedia_url_target("https://en.wikipedia.org/w/index.php?title=Rust"),
+            None
+        );
+    }
+
+    #[test]
+    fn decodes_percent_escapes() {
+        assert_eq!(percent_decode("C%2B%2B").as_deref(), Some("C++"));
+        assert_eq!(percent_decode("na%C3%AFve").as_deref(), Some("naïve"));
+        assert_eq!(percent_decode("plain").as_deref(), Some("plain"));
+        assert_eq!(percent_decode("%zz"), None);
+        assert_eq!(percent_decode("%2"), None);
+    }
+
+    #[test]
+    fn converts_days_to_civil_dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(-1), (1969, 12, 31));
+        assert_eq!(civil_from_days(11_017), (2000, 3, 1));
+        assert_eq!(civil_from_days(19_723), (2024, 1, 1));
+        assert_eq!(civil_from_days(20_790), (2026, 12, 3));
     }
 }
