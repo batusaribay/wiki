@@ -52,3 +52,10 @@ fn rejects_non_utf8_arguments_without_panicking() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("valid UTF-8"));
 }
+
+#[test]
+fn pager_requires_a_terminal() {
+    let out = wiki(&["--pager", "rust"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("needs a terminal"));
+}

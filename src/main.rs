@@ -35,7 +35,7 @@ Options:
   -f, --full           Print the whole Wikipedia article, not just the intro
   -l, --lang <CODE>    Wikipedia language code (default: en)
       --json           Print the article as JSON
-      --pager          Page output through less
+      --pager          Page output through $PAGER, or less
       --slow           Print output at 1200 characters per minute
   -h, --help           Print help
   -V, --version        Print version
@@ -167,6 +167,11 @@ fn parse_args() -> Args {
     }
     if args.json && (args.pager || args.slow) {
         eprintln!("error: --json cannot be combined with an output mode");
+        usage(2);
+    }
+    let mode = output::Mode::resolve(args.pager, args.slow).unwrap_or(output::Mode::Stdout);
+    if let Err(error) = output::require_terminal(mode) {
+        eprintln!("error: {error}");
         usage(2);
     }
 
