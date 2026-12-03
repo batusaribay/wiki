@@ -22,7 +22,6 @@ struct Args {
     source: Source,
     json: bool,
     pager: bool,
-    editor: bool,
     slow: bool,
 }
 
@@ -37,7 +36,6 @@ Options:
   -l, --lang <CODE>    Wikipedia language code (default: en)
       --json           Print the article as JSON
       --pager          Page output through less
-      --editor         Open output in $EDITOR
       --slow           Print output at 1200 characters per minute
   -h, --help           Print help
   -V, --version        Print version
@@ -82,7 +80,6 @@ fn parse_args() -> Args {
         source: Source::Wikipedia,
         json: false,
         pager: false,
-        editor: false,
         slow: false,
     };
     let mut words = Vec::new();
@@ -131,10 +128,6 @@ fn parse_args() -> Args {
                 reject_flag_value(&flag, &inline);
                 args.pager = true;
             }
-            "--editor" => {
-                reject_flag_value(&flag, &inline);
-                args.editor = true;
-            }
             "--slow" => {
                 reject_flag_value(&flag, &inline);
                 args.slow = true;
@@ -168,16 +161,11 @@ fn parse_args() -> Args {
     if args.query.trim().is_empty() {
         usage(2);
     }
-    if [args.pager, args.editor, args.slow]
-        .iter()
-        .filter(|on| **on)
-        .count()
-        > 1
-    {
-        eprintln!("error: --pager, --editor, and --slow are mutually exclusive");
+    if args.pager && args.slow {
+        eprintln!("error: --pager and --slow are mutually exclusive");
         usage(2);
     }
-    if args.json && (args.pager || args.editor || args.slow) {
+    if args.json && (args.pager || args.slow) {
         eprintln!("error: --json cannot be combined with an output mode");
         usage(2);
     }
@@ -323,8 +311,7 @@ fn main() {
                 finish_output(result);
                 return;
             }
-            let mode = output::Mode::resolve(args.pager, args.editor, args.slow)
-                .unwrap_or(output::Mode::Stdout);
+            let mode = output::Mode::resolve(args.pager, args.slow).unwrap_or(output::Mode::Stdout);
             let theme = if mode.decorated() {
                 Theme::from_env()
             } else {
@@ -332,7 +319,7 @@ fn main() {
             };
             let result = (|| -> io::Result<()> {
                 match mode {
-                    output::Mode::Pager | output::Mode::Editor => {
+                    output::Mode::Pager => {
                         let mut buffer = Vec::new();
                         for line in wrap_paragraph(&sanitize(&article.title), display_width()) {
                             writeln!(buffer, "{}", theme.paint(Role::Heading, &line))?;

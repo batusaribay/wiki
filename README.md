@@ -21,9 +21,9 @@ fetched as plain text. wikiHow is loaded in a local headless Chromium or Chrome
 because the site blocks plain automated requests, then reduced to its intro,
 steps, tips, and warnings.
 
-Text prints immediately by default. `--pager` opens it in less, `--editor` opens
-it in `$EDITOR`, and `--slow` prints at 1200 characters per minute, one character
-every `60000 / 1200` milliseconds. The three flags are mutually exclusive. Lines
+Text prints immediately by default. `--pager` opens it in less and `--slow`
+prints at 1200 characters per minute, one character every `60000 / 1200`
+milliseconds. The two flags are mutually exclusive. Lines
 wrap to `COLUMNS`, or 80 when it is unset. `--json` returns the source, query,
 title, and extracted text for scripts. TLS is handled by `rustls`, with a
 10-second connect timeout, a 60-second overall timeout, and a 16 MiB response
@@ -40,7 +40,6 @@ Options:
   -l, --lang <CODE>    Wikipedia language code (default: en)
       --json           Print the article as JSON
       --pager          Page output through less
-      --editor         Open output in $EDITOR
       --slow           Print output at 1200 characters per minute
   -h, --help           Print help
   -V, --version        Print version
