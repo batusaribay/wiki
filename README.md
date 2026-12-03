@@ -1,6 +1,6 @@
 # wiki
 
-A Rust CLI to read Wikipedia
+A Rust CLI to read Wikipedia, It's FOSS, and wikiHow
 
 ![wiki in a terminal](preview.png)
 
