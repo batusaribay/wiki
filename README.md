@@ -19,7 +19,9 @@ and `--full` asks for the complete article. It's FOSS is searched through its
 Ghost content API: the index is downloaded, scored locally, and the best post is
 fetched as plain text. wikiHow is loaded in a local headless Chromium or Chrome
 because the site blocks plain automated requests, then reduced to its intro,
-steps, tips, and warnings.
+steps, tips, and warnings. `--full`, `--lang`, `--search`, `--sections`,
+`--section`, and `--discover` apply only to Wikipedia; It's FOSS and wikiHow
+return their best matching article.
 
 Text prints immediately by default. `--pager` uses `$PAGER`, or less when it is
 unset, and `--slow` prints at 1200 characters per minute, one character every
@@ -81,17 +83,9 @@ wiki --json --full history of the bicycle
 COLUMNS=100 wiki serendipity
 ```
 
-## Notes
-
-`--full`, `--lang`, `--search`, `--sections`, `--section`, and `--discover`
-apply only to Wikipedia. It's FOSS and wikiHow return their best matching
-article, and wikiHow requires Chromium or Chrome.
-
 ## Config
 
-Optional. Reads `~/.config/wiki/config.toml` if present, or
-`%APPDATA%\wiki\config.toml` on Windows. Flags override the file; defaults
-apply otherwise.
+**Path:** `~/.config/wiki/config.toml`
 
 ```toml
 source = "wikipedia"
