@@ -69,10 +69,22 @@ fn rejects_mode_conflicts() {
         vec!["--sections", "--section", "history", "rust"],
         vec!["--discover", "--search"],
         vec!["--section", "", "rust"],
+        vec!["--speak", "--pager", "rust"],
+        vec!["--speak", "--slow", "rust"],
+        vec!["--speak", "--json", "rust"],
+        vec!["--speak", "--search", "rust"],
+        vec!["--speak", "--sections", "rust"],
     ] {
         let out = wiki(&args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
     }
+}
+
+#[test]
+fn speak_only_accepts_english() {
+    let out = wiki(&["--speak", "--lang", "tr", "kedi"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("only speaks English"));
 }
 
 #[test]

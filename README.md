@@ -28,6 +28,12 @@ unset, and `--slow` prints at 1200 characters per minute, one character every
 `60000 / 1200` milliseconds. The two flags are mutually exclusive, and
 `--pager` needs a terminal: it exits 2 when stdout is a pipe.
 
+`--speak` reads the article text aloud through a local Piper voice
+(`en_GB-jenny_dioco-medium` by default). It runs in the foreground, so Ctrl-C
+stops the voice, and it rejects `--pager`, `--slow`, `--json`, `--search`, and
+`--sections`. It speaks English only, so a Wikipedia language other than `en`
+exits 2.
+
 `--search` lists matching Wikipedia articles with a one-line extract and URL
 instead of opening the first hit; `--limit` sets how many, from 1 to 50. A
 Wikipedia article URL works as the query, so a link from a browser can be
@@ -63,6 +69,7 @@ Options:
       --json           Print the article as JSON
       --pager          Page output through $PAGER, or less
       --slow           Print output at 1200 characters per minute
+      --speak          Read the article aloud with Piper
       --no-cache       Fetch fresh responses instead of using the cache
   -h, --help           Print help
   -V, --version        Print version
@@ -76,6 +83,7 @@ wiki --section history "history of the bicycle"
 wiki --discover
 wiki 'https://en.wikipedia.org/wiki/Rust_(programming_language)'
 wiki --slow alan turing
+wiki --speak alan turing
 wiki --full history of the bicycle
 wiki --lang tr kedi
 wiki --source itsfoss linux mint
@@ -90,12 +98,13 @@ COLUMNS=100 wiki serendipity
 ```toml
 source = "wikipedia"
 lang = "en"
+# voice = "/path/to/voice.onnx"
 ```
 
 ## Installation
 
-**Requirements:** Rust 1.88+, `git`, and Chromium or Chrome for
-`--source wikihow`.
+**Requirements:** Rust 1.88+, `git`, Piper 1.9+ with an English voice for
+`--speak`, and Chromium or Chrome for `--source wikihow`.
 
 ```bash
 cargo install --git https://github.com/batusaribay/wiki.git --locked

@@ -2,10 +2,12 @@ mod cache;
 mod config;
 mod output;
 mod sources;
+mod speak;
 mod theme;
 
 use std::env;
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process;
 use std::thread::sleep;
 use std::time::Duration;
@@ -27,12 +29,14 @@ struct Args {
     json: bool,
     pager: bool,
     slow: bool,
+    speak: bool,
     discover: bool,
     search: bool,
     limit: usize,
     sections: bool,
     section: Option<String>,
     no_cache: bool,
+    voice: Option<PathBuf>,
 }
 
 fn usage(code: i32) -> ! {
@@ -52,6 +56,7 @@ Options:
       --json           Print the article as JSON
       --pager          Page output through $PAGER, or less
       --slow           Print output at 1200 characters per minute
+      --speak          Read the article aloud with Piper
       --no-cache       Fetch fresh responses instead of using the cache
   -h, --help           Print help
   -V, --version        Print version
@@ -108,12 +113,14 @@ fn parse_args() -> Args {
         json: false,
         pager: false,
         slow: false,
+        speak: false,
         discover: false,
         search: false,
         limit: DEFAULT_LIMIT,
         sections: false,
         section: None,
         no_cache: false,
+        voice: None,
     };
     let mut words = Vec::new();
     let mut source_set = false;
@@ -165,6 +172,10 @@ fn parse_args() -> Args {
             "--slow" => {
                 reject_flag_value(&flag, &inline);
                 args.slow = true;
+            }
+            "--speak" => {
+                reject_flag_value(&flag, &inline);
+                args.speak = true;
             }
             "--discover" => {
                 reject_flag_value(&flag, &inline);
@@ -231,8 +242,16 @@ fn parse_args() -> Args {
         eprintln!("error: --pager and --slow are mutually exclusive");
         usage(2);
     }
-    if args.json && (args.pager || args.slow) {
-        eprintln!("error: --json cannot be combined with an output mode");
+    if args.json && (args.pager || args.slow || args.speak) {
+        eprintln!("error: --json cannot be combined with --pager, --slow, or --speak");
+        usage(2);
+    }
+    if args.speak && (args.pager || args.slow) {
+        eprintln!("error: --speak cannot be combined with --pager or --slow");
+        usage(2);
+    }
+    if args.speak && (args.search || args.sections) {
+        eprintln!("error: --speak cannot be combined with --search or --sections");
         usage(2);
     }
     if limit_set && !args.search {
@@ -282,6 +301,7 @@ fn parse_args() -> Args {
         }
         args.lang = lang;
     }
+    args.voice = config.voice;
 
     if args.source != Source::Wikipedia && lang_set {
         eprintln!("error: --lang only applies to Wikipedia");
@@ -419,8 +439,8 @@ fn render_text<W: Write + ?Sized>(
     text: &str,
     theme: Theme,
     cpm: Option<u64>,
+    width: usize,
 ) -> io::Result<()> {
-    let width = display_width();
     let delay = cpm.map(|cpm| Duration::from_millis((60_000 / cpm).max(1)));
 
     for line in text.lines() {
@@ -453,12 +473,13 @@ fn render_article<W: Write + ?Sized>(
     article: &Article,
     theme: Theme,
     cpm: Option<u64>,
+    width: usize,
 ) -> io::Result<()> {
-    for line in wrap_line(&sanitize(&article.title), display_width()) {
+    for line in wrap_line(&sanitize(&article.title), width) {
         writeln!(out, "{}", theme.paint(Role::Heading, &line))?;
     }
     writeln!(out)?;
-    render_text(out, &sanitize(&article.text), theme, cpm)
+    render_text(out, &sanitize(&article.text), theme, cpm, width)
 }
 
 fn render_discovery<W: Write + ?Sized>(
@@ -466,8 +487,9 @@ fn render_discovery<W: Write + ?Sized>(
     discovery: &Discovery,
     theme: Theme,
     cpm: Option<u64>,
+    width: usize,
 ) -> io::Result<()> {
-    render_article(out, &discovery.article, theme, cpm)?;
+    render_article(out, &discovery.article, theme, cpm, width)?;
 
     if !discovery.most_read.is_empty() {
         writeln!(out)?;
@@ -480,7 +502,7 @@ fn render_discovery<W: Write + ?Sized>(
         writeln!(out)?;
         writeln!(out, "{}", theme.paint(Role::Heading, "did you know"))?;
         for fact in &discovery.did_you_know {
-            for line in wrap_line(fact, display_width().saturating_sub(2)) {
+            for line in wrap_line(fact, width.saturating_sub(2)) {
                 writeln!(out, "  {line}")?;
             }
         }
@@ -489,10 +511,7 @@ fn render_discovery<W: Write + ?Sized>(
         writeln!(out)?;
         writeln!(out, "{}", theme.paint(Role::Heading, "on this day"))?;
         for (year, event) in &discovery.on_this_day {
-            for (index, line) in wrap_line(event, display_width().saturating_sub(8))
-                .iter()
-                .enumerate()
-            {
+            for (index, line) in wrap_line(event, width.saturating_sub(8)).iter().enumerate() {
                 if index == 0 {
                     writeln!(out, "  {year}  {line}")?;
                 } else {
@@ -504,18 +523,19 @@ fn render_discovery<W: Write + ?Sized>(
     Ok(())
 }
 
-fn emit(args: &Args, render: impl Fn(&mut dyn Write, Theme, Option<u64>) -> io::Result<()>) {
+fn emit(args: &Args, render: impl Fn(&mut dyn Write, Theme, Option<u64>, usize) -> io::Result<()>) {
     let mode = output::Mode::resolve(args.pager, args.slow).unwrap_or(output::Mode::Stdout);
     let theme = if mode.decorated() {
         Theme::from_env()
     } else {
         Theme::plain()
     };
+    let width = display_width();
 
     let result = match mode {
         output::Mode::Pager => {
             let mut buffer = Vec::new();
-            render(&mut buffer, theme, None).and_then(|()| {
+            render(&mut buffer, theme, None, width).and_then(|()| {
                 let text = String::from_utf8_lossy(&buffer);
                 output::write(&text, mode)
             })
@@ -524,11 +544,32 @@ fn emit(args: &Args, render: impl Fn(&mut dyn Write, Theme, Option<u64>) -> io::
             let stdout = io::stdout();
             let mut out = stdout.lock();
             let cpm = (mode == output::Mode::Slow).then_some(SLOW_CPM);
-            render(&mut out, theme, cpm)
+            render(&mut out, theme, cpm, width)
         }
     };
 
     finish_output(result);
+
+    if args.speak {
+        speak_article(&render, args.voice.as_deref());
+    }
+}
+
+/// Speaks the text without terminal wrapping, so a visual line break does not
+/// turn into a pause; Piper only pauses where the prose does.
+fn speak_article(
+    render: impl Fn(&mut dyn Write, Theme, Option<u64>, usize) -> io::Result<()>,
+    voice: Option<&Path>,
+) {
+    let mut buffer = Vec::new();
+    if let Err(error) = render(&mut buffer, Theme::plain(), None, usize::MAX) {
+        eprintln!("error: could not prepare the text for speech: {error}");
+        process::exit(1);
+    }
+    if let Err(error) = speak::say(&String::from_utf8_lossy(&buffer), voice) {
+        eprintln!("error: {error}");
+        process::exit(1);
+    }
 }
 
 fn emit_json(value: &serde_json::Value) {
@@ -614,6 +655,15 @@ fn main() {
         exact_title = true;
     }
 
+    // One English voice reading another language is noise, so refuse early.
+    if args.speak && args.source == Source::Wikipedia && args.lang != "en" {
+        eprintln!(
+            "error: --speak only speaks English, but the language is '{}'",
+            args.lang
+        );
+        usage(2);
+    }
+
     let cache = Cache::from_env(!args.no_cache);
 
     if args.discover {
@@ -635,8 +685,8 @@ fn main() {
                     });
                     emit_json(&value);
                 } else {
-                    emit(&args, |out, theme, cpm| {
-                        render_discovery(out, &discovery, theme, cpm)
+                    emit(&args, |out, theme, cpm, width| {
+                        render_discovery(out, &discovery, theme, cpm, width)
                     });
                 }
             }
@@ -667,7 +717,7 @@ fn main() {
                     });
                     emit_json(&value);
                 } else {
-                    emit(&args, |out, _, _| {
+                    emit(&args, |out, _, _, _| {
                         for (index, hit) in hits.iter().enumerate() {
                             writeln!(out, "{}. {}", index + 1, hit.title)?;
                             if !hit.description.is_empty() {
@@ -714,7 +764,7 @@ fn main() {
             });
             emit_json(&value);
         } else {
-            emit(&args, |out, theme, _| {
+            emit(&args, |out, theme, _, _| {
                 writeln!(out, "{}", theme.paint(Role::Heading, &article.title))?;
                 writeln!(out)?;
                 for (level, title) in &sections {
@@ -748,8 +798,8 @@ fn main() {
             });
             emit_json(&value);
         } else {
-            emit(&args, |out, theme, cpm| {
-                render_article(out, &section, theme, cpm)
+            emit(&args, |out, theme, cpm, width| {
+                render_article(out, &section, theme, cpm, width)
             });
         }
         return;
@@ -768,8 +818,8 @@ fn main() {
         return;
     }
 
-    emit(&args, |out, theme, cpm| {
-        render_article(out, &article, theme, cpm)
+    emit(&args, |out, theme, cpm, width| {
+        render_article(out, &article, theme, cpm, width)
     });
 }
 
@@ -808,6 +858,7 @@ mod tests {
             "one two\n\n== Head ==\nthree",
             Theme::plain(),
             None,
+            80,
         )
         .unwrap();
         assert_eq!(
@@ -819,9 +870,16 @@ mod tests {
     #[test]
     fn slow_reading_matches_plain_output() {
         let mut plain = Vec::new();
-        render_text(&mut plain, "one two\n\nthree", Theme::plain(), None).unwrap();
+        render_text(&mut plain, "one two\n\nthree", Theme::plain(), None, 80).unwrap();
         let mut slow = Vec::new();
-        render_text(&mut slow, "one two\n\nthree", Theme::plain(), Some(100_000)).unwrap();
+        render_text(
+            &mut slow,
+            "one two\n\nthree",
+            Theme::plain(),
+            Some(100_000),
+            80,
+        )
+        .unwrap();
         assert_eq!(plain, slow);
     }
 
