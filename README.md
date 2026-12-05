@@ -48,7 +48,7 @@ directory) for an hour; `--no-cache` fetches fresh data.
 
 Lines wrap to `COLUMNS`, or 80 when it is unset. Most shells keep `COLUMNS` as a
 private variable instead of exporting it, so pass it explicitly, as in
-`COLUMNS=100 wiki serendipity`. `--json` returns the source, query, language,
+`COLUMNS=100 wiki serendipity`. `--no-wrap` keeps prose as authored. `--json` returns the source, query, language,
 title, text, and URL for scripts. TLS is handled by `rustls`, with a 10-second
 connect timeout, a 60-second overall timeout, and a 16 MiB response cap.
 
@@ -69,6 +69,7 @@ Options:
       --json           Print the article as JSON
       --pager          Page output through $PAGER, or less
       --slow           Print output at 1200 characters per minute
+      --no-wrap        Do not wrap prose to the terminal width
       --speak          Read the article aloud with Piper
       --no-cache       Fetch fresh responses instead of using the cache
   -h, --help           Print help
@@ -98,6 +99,9 @@ COLUMNS=100 wiki serendipity
 ```toml
 source = "wikipedia"
 lang = "en"
+
+# Set to false to keep prose on one line.
+# wrap = false
 ```
 
 ## Installation

@@ -33,6 +33,7 @@ struct Args {
     sections: bool,
     section: Option<String>,
     no_cache: bool,
+    no_wrap: bool,
 }
 
 fn usage(code: i32) -> ! {
@@ -52,6 +53,7 @@ Options:
       --json           Print the article as JSON
       --pager          Page output through $PAGER, or less
       --slow           Print output at 1200 characters per minute
+      --no-wrap        Do not wrap prose to the terminal width
       --speak          Read the article aloud with Piper
       --no-cache       Fetch fresh responses instead of using the cache
   -h, --help           Print help
@@ -116,6 +118,7 @@ fn parse_args() -> Args {
         sections: false,
         section: None,
         no_cache: false,
+        no_wrap: false,
     };
     let mut words = Vec::new();
     let mut source_set = false;
@@ -187,6 +190,10 @@ fn parse_args() -> Args {
             "--no-cache" => {
                 reject_flag_value(&flag, &inline);
                 args.no_cache = true;
+            }
+            "--no-wrap" => {
+                reject_flag_value(&flag, &inline);
+                args.no_wrap = true;
             }
             "-n" | "--limit" => {
                 args.limit = parse_limit(&take_value("--limit"));
@@ -280,6 +287,9 @@ fn parse_args() -> Args {
         eprintln!("error: {error}");
         process::exit(1);
     });
+    if config.wrap == Some(false) {
+        args.no_wrap = true;
+    }
     if !source_set
         && let Some(source) = config.source().unwrap_or_else(|error| {
             eprintln!("error: {error}");
@@ -344,6 +354,9 @@ fn display_width() -> usize {
 }
 
 fn wrap_line(line: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return vec![line.to_string()];
+    }
     let mut lines = Vec::new();
     let mut current = String::new();
     let mut length = 0;
@@ -524,7 +537,7 @@ fn emit(args: &Args, render: impl Fn(&mut dyn Write, Theme, Option<u64>, usize) 
     } else {
         Theme::plain()
     };
-    let width = display_width();
+    let width = if args.no_wrap { 0 } else { display_width() };
 
     let result = match mode {
         output::Mode::Pager => {
@@ -708,13 +721,11 @@ fn main() {
                     });
                     emit_json(&value);
                 } else {
-                    emit(&args, |out, _, _, _| {
+                    emit(&args, |out, _, _, width| {
                         for (index, hit) in hits.iter().enumerate() {
                             writeln!(out, "{}. {}", index + 1, hit.title)?;
                             if !hit.description.is_empty() {
-                                for line in
-                                    wrap_line(&hit.description, display_width().saturating_sub(3))
-                                {
+                                for line in wrap_line(&hit.description, width.saturating_sub(3)) {
                                     writeln!(out, "   {line}")?;
                                 }
                             }
@@ -828,6 +839,10 @@ mod tests {
         assert_eq!(wrap_line("one two three", 7), vec!["one two", "three"]);
         assert_eq!(wrap_line("abcdefgh", 4), vec!["abcd", "efgh"]);
         assert_eq!(wrap_line("", 10), Vec::<String>::new());
+        assert_eq!(
+            wrap_line("one two three", 0),
+            vec!["one two three".to_string()]
+        );
     }
 
     #[test]

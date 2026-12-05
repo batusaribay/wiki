@@ -11,6 +11,7 @@ use crate::sources::Source;
 pub struct Config {
     pub source: Option<String>,
     pub lang: Option<String>,
+    pub wrap: Option<bool>,
 }
 
 impl Config {
@@ -84,10 +85,12 @@ mod tests {
 
     #[test]
     fn accepts_valid_defaults() {
-        let config: Config = toml::from_str("source = \"itsfoss\"\nlang = \"tr\"").unwrap();
+        let config: Config =
+            toml::from_str("source = \"itsfoss\"\nlang = \"tr\"\nwrap = false").unwrap();
         config.validate().unwrap();
         assert_eq!(config.source().unwrap(), Some(Source::ItsFoss));
         assert_eq!(config.lang.as_deref(), Some("tr"));
+        assert_eq!(config.wrap, Some(false));
     }
 
     #[test]
