@@ -17,15 +17,13 @@ name = "wiki"
 path = "src/main.rs"
 
 [dependencies]
+output = { git = "https://github.com/batusaribay/tools" }
 scraper = "0.29.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+speak = { git = "https://github.com/batusaribay/tools" }
 toml = "1"
 ureq = { version = "2", features = ["gzip"] }
-
-[target.'cfg(unix)'.dependencies]
-ctrlc = "3"
-nix = { version = "0.32", features = ["signal"] }
 
 [profile.release]
 strip = true

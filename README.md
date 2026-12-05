@@ -93,18 +93,18 @@ COLUMNS=100 wiki serendipity
 
 ## Config
 
-**Path:** `~/.config/wiki/config.toml`
+`~/.config/wiki/config.toml`
 
 ```toml
 source = "wikipedia"
 lang = "en"
-# voice = "/path/to/voice.onnx"
 ```
 
 ## Installation
 
-**Requirements:** Rust 1.88+, `git`, Piper 1.9+ with an English voice for
-`--speak`, and Chromium or Chrome for `--source wikihow`.
+**Requirements:** Rust 1.88+, `git`,
+[Piper 1.9+ with an English voice](https://github.com/batusaribay/tools#speech-setup)
+for `--speak`, and Chromium or Chrome for `--source wikihow`.
 
 ```bash
 cargo install --git https://github.com/batusaribay/wiki.git --locked

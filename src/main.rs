@@ -1,13 +1,10 @@
 mod cache;
 mod config;
-mod output;
 mod sources;
-mod speak;
 mod theme;
 
 use std::env;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
 use std::process;
 use std::thread::sleep;
 use std::time::Duration;
@@ -36,7 +33,6 @@ struct Args {
     sections: bool,
     section: Option<String>,
     no_cache: bool,
-    voice: Option<PathBuf>,
 }
 
 fn usage(code: i32) -> ! {
@@ -120,7 +116,6 @@ fn parse_args() -> Args {
         sections: false,
         section: None,
         no_cache: false,
-        voice: None,
     };
     let mut words = Vec::new();
     let mut source_set = false;
@@ -301,7 +296,6 @@ fn parse_args() -> Args {
         }
         args.lang = lang;
     }
-    args.voice = config.voice;
 
     if args.source != Source::Wikipedia && lang_set {
         eprintln!("error: --lang only applies to Wikipedia");
@@ -551,22 +545,19 @@ fn emit(args: &Args, render: impl Fn(&mut dyn Write, Theme, Option<u64>, usize) 
     finish_output(result);
 
     if args.speak {
-        speak_article(&render, args.voice.as_deref());
+        speak_article(&render);
     }
 }
 
 /// Speaks the text without terminal wrapping, so a visual line break does not
 /// turn into a pause; Piper only pauses where the prose does.
-fn speak_article(
-    render: impl Fn(&mut dyn Write, Theme, Option<u64>, usize) -> io::Result<()>,
-    voice: Option<&Path>,
-) {
+fn speak_article(render: impl Fn(&mut dyn Write, Theme, Option<u64>, usize) -> io::Result<()>) {
     let mut buffer = Vec::new();
     if let Err(error) = render(&mut buffer, Theme::plain(), None, usize::MAX) {
         eprintln!("error: could not prepare the text for speech: {error}");
         process::exit(1);
     }
-    if let Err(error) = speak::say(&String::from_utf8_lossy(&buffer), voice) {
+    if let Err(error) = speak::say(&String::from_utf8_lossy(&buffer)) {
         eprintln!("error: {error}");
         process::exit(1);
     }

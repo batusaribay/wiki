@@ -80,7 +80,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -448,6 +448,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "output"
+version = "0.1.0"
+source = "git+https://github.com/batusaribay/tools#71245acce99d210febfca28f979f1e87eb38a573"
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -764,6 +769,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
 
 [[package]]
+name = "speak"
+version = "0.1.0"
+source = "git+https://github.com/batusaribay/tools#71245acce99d210febfca28f979f1e87eb38a573"
+dependencies = [
+ "ctrlc",
+ "nix",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -991,11 +1008,11 @@ dependencies = [
 name = "wiki"
 version = "0.3.1"
 dependencies = [
- "ctrlc",
- "nix",
+ "output",
  "scraper",
  "serde",
  "serde_json",
+ "speak",
  "toml",
  "ureq",
 ]

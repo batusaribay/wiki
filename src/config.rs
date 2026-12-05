@@ -1,6 +1,6 @@
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::Deserialize;
 
@@ -11,7 +11,6 @@ use crate::sources::Source;
 pub struct Config {
     pub source: Option<String>,
     pub lang: Option<String>,
-    pub voice: Option<PathBuf>,
 }
 
 impl Config {
@@ -30,16 +29,6 @@ impl Config {
         if self.lang.as_deref().is_some_and(str::is_empty) {
             return Err(format!(
                 "lang in {} must not be empty",
-                config_path().display()
-            ));
-        }
-        if self
-            .voice
-            .as_deref()
-            .is_some_and(|path| path == Path::new(""))
-        {
-            return Err(format!(
-                "voice in {} must not be empty",
                 config_path().display()
             ));
         }
@@ -102,18 +91,8 @@ mod tests {
     }
 
     #[test]
-    fn accepts_a_voice_path() {
-        let config: Config = toml::from_str("voice = \"/voices/en_GB-alba-medium.onnx\"").unwrap();
-        config.validate().unwrap();
-        assert_eq!(
-            config.voice,
-            Some(PathBuf::from("/voices/en_GB-alba-medium.onnx"))
-        );
-    }
-
-    #[test]
     fn rejects_invalid_and_unknown_settings() {
-        for source in ["lang = \"\"", "source = \"example\"", "voice = \"\""] {
+        for source in ["lang = \"\"", "source = \"example\""] {
             let config: Config = toml::from_str(source).unwrap();
             assert!(config.validate().is_err(), "{source}");
         }
