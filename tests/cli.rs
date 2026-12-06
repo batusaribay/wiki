@@ -54,13 +54,6 @@ fn rejects_non_utf8_arguments_without_panicking() {
 }
 
 #[test]
-fn pager_requires_a_terminal() {
-    let out = wiki(&["--pager", "rust"]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("needs a terminal"));
-}
-
-#[test]
 fn rejects_mode_conflicts() {
     for args in [
         vec!["--discover", "rust"],
@@ -69,7 +62,6 @@ fn rejects_mode_conflicts() {
         vec!["--sections", "--section", "history", "rust"],
         vec!["--discover", "--search"],
         vec!["--section", "", "rust"],
-        vec!["--speak", "--pager", "rust"],
         vec!["--speak", "--slow", "rust"],
         vec!["--speak", "--json", "rust"],
         vec!["--speak", "--search", "rust"],

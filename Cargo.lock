@@ -449,8 +449,8 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "output"
-version = "0.1.1"
-source = "git+https://github.com/batusaribay/tools#66273be14acf5405e5e677881400eee2dfbb5581"
+version = "0.2.0"
+source = "git+https://github.com/batusaribay/tools#07fdf7b9f9c4544267d30c5a383f2889a9e08058"
 
 [[package]]
 name = "parking_lot"
@@ -770,8 +770,8 @@ checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
 
 [[package]]
 name = "speak"
-version = "0.1.0"
-source = "git+https://github.com/batusaribay/tools#66273be14acf5405e5e677881400eee2dfbb5581"
+version = "0.1.1"
+source = "git+https://github.com/batusaribay/tools#07fdf7b9f9c4544267d30c5a383f2889a9e08058"
 dependencies = [
  "ctrlc",
  "nix",
@@ -857,6 +857,11 @@ checksum = "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08"
 dependencies = [
  "new_debug_unreachable",
 ]
+
+[[package]]
+name = "theme"
+version = "0.1.0"
+source = "git+https://github.com/batusaribay/tools#07fdf7b9f9c4544267d30c5a383f2889a9e08058"
 
 [[package]]
 name = "tinystr"
@@ -1006,13 +1011,14 @@ dependencies = [
 
 [[package]]
 name = "wiki"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "output",
  "scraper",
  "serde",
  "serde_json",
  "speak",
+ "theme",
  "toml",
  "ureq",
 ]

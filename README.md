@@ -23,14 +23,14 @@ steps, tips, and warnings. `--full`, `--lang`, `--search`, `--sections`,
 `--section`, and `--discover` apply only to Wikipedia; It's FOSS and wikiHow
 return their best matching article.
 
-Text prints immediately by default. `--pager` uses `$PAGER`, or less when it is
-unset, and `--slow` prints at 1200 characters per minute, one character every
-`60000 / 1200` milliseconds. The two flags are mutually exclusive, and
-`--pager` needs a terminal: it exits 2 when stdout is a pipe.
+Text opens in `$PAGER`, or less when it is unset, whenever stdout is a terminal.
+Piped output stays plain, `--no-pager` prints straight to stdout, and
+`NO_PAGER` disables paging for a session. `--slow` prints at 1200 characters per
+minute, one character every `60000 / 1200` milliseconds.
 
 `--speak` reads the article text aloud through a local Piper voice
 (`en_GB-jenny_dioco-medium` by default). It runs in the foreground, so Ctrl-C
-stops the voice, and it rejects `--pager`, `--slow`, `--json`, `--search`, and
+stops the voice, and it rejects `--slow`, `--json`, `--search`, and
 `--sections`. It speaks English only, so a Wikipedia language other than `en`
 exits 2.
 
@@ -67,7 +67,7 @@ Options:
       --section <NAME> Print one section of an article
       --discover       Read today's featured Wikipedia article
       --json           Print the article as JSON
-      --pager          Page output through $PAGER, or less
+      --no-pager       Print to stdout instead of the pager
       --slow           Print output at 1200 characters per minute
       --no-wrap        Do not wrap prose to the terminal width
       --speak          Read the article aloud with Piper

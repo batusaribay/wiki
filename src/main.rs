@@ -1,7 +1,6 @@
 mod cache;
 mod config;
 mod sources;
-mod theme;
 
 use std::env;
 use std::io::{self, Write};
@@ -24,7 +23,7 @@ struct Args {
     lang: String,
     source: Source,
     json: bool,
-    pager: bool,
+    no_pager: bool,
     slow: bool,
     speak: bool,
     discover: bool,
@@ -51,7 +50,7 @@ Options:
       --section <NAME> Print one section of an article
       --discover       Read today's featured Wikipedia article
       --json           Print the article as JSON
-      --pager          Page output through $PAGER, or less
+      --no-pager       Print to stdout instead of the pager
       --slow           Print output at 1200 characters per minute
       --no-wrap        Do not wrap prose to the terminal width
       --speak          Read the article aloud with Piper
@@ -109,7 +108,7 @@ fn parse_args() -> Args {
         lang: "en".to_string(),
         source: Source::Wikipedia,
         json: false,
-        pager: false,
+        no_pager: false,
         slow: false,
         speak: false,
         discover: false,
@@ -163,9 +162,9 @@ fn parse_args() -> Args {
                 reject_flag_value(&flag, &inline);
                 args.json = true;
             }
-            "--pager" => {
+            "--no-pager" => {
                 reject_flag_value(&flag, &inline);
-                args.pager = true;
+                args.no_pager = true;
             }
             "--slow" => {
                 reject_flag_value(&flag, &inline);
@@ -240,16 +239,12 @@ fn parse_args() -> Args {
         eprintln!("error: --discover takes no query");
         usage(2);
     }
-    if args.pager && args.slow {
-        eprintln!("error: --pager and --slow are mutually exclusive");
+    if args.json && (args.slow || args.speak) {
+        eprintln!("error: --json cannot be combined with --slow or --speak");
         usage(2);
     }
-    if args.json && (args.pager || args.slow || args.speak) {
-        eprintln!("error: --json cannot be combined with --pager, --slow, or --speak");
-        usage(2);
-    }
-    if args.speak && (args.pager || args.slow) {
-        eprintln!("error: --speak cannot be combined with --pager or --slow");
+    if args.speak && args.slow {
+        eprintln!("error: --speak cannot be combined with --slow");
         usage(2);
     }
     if args.speak && (args.search || args.sections) {
@@ -277,11 +272,6 @@ fn parse_args() -> Args {
         usage(2);
     }
     let full_set = args.full;
-    let mode = output::Mode::resolve(args.pager, args.slow).unwrap_or(output::Mode::Stdout);
-    if let Err(error) = output::require_terminal(mode) {
-        eprintln!("error: {error}");
-        usage(2);
-    }
 
     let config = config::load().unwrap_or_else(|error| {
         eprintln!("error: {error}");
@@ -502,14 +492,14 @@ fn render_discovery<W: Write + ?Sized>(
         writeln!(out)?;
         writeln!(out, "{}", theme.paint(Role::Heading, "also today"))?;
         for title in &discovery.most_read {
-            writeln!(out, "  {title}")?;
+            writeln!(out, "  {}", sanitize(title))?;
         }
     }
     if !discovery.did_you_know.is_empty() {
         writeln!(out)?;
         writeln!(out, "{}", theme.paint(Role::Heading, "did you know"))?;
         for fact in &discovery.did_you_know {
-            for line in wrap_line(fact, width.saturating_sub(2)) {
+            for line in wrap_line(&sanitize(fact), width.saturating_sub(2)) {
                 writeln!(out, "  {line}")?;
             }
         }
@@ -518,7 +508,10 @@ fn render_discovery<W: Write + ?Sized>(
         writeln!(out)?;
         writeln!(out, "{}", theme.paint(Role::Heading, "on this day"))?;
         for (year, event) in &discovery.on_this_day {
-            for (index, line) in wrap_line(event, width.saturating_sub(8)).iter().enumerate() {
+            for (index, line) in wrap_line(&sanitize(event), width.saturating_sub(8))
+                .iter()
+                .enumerate()
+            {
                 if index == 0 {
                     writeln!(out, "  {year}  {line}")?;
                 } else {
@@ -531,9 +524,9 @@ fn render_discovery<W: Write + ?Sized>(
 }
 
 fn emit(args: &Args, render: impl Fn(&mut dyn Write, Theme, Option<u64>, usize) -> io::Result<()>) {
-    let mode = output::Mode::resolve(args.pager, args.slow).unwrap_or(output::Mode::Stdout);
+    let mode = output::Mode::resolve(args.no_pager, args.slow);
     let theme = if mode.decorated() {
-        Theme::from_env()
+        Theme::auto()
     } else {
         Theme::plain()
     };
@@ -723,14 +716,16 @@ fn main() {
                 } else {
                     emit(&args, |out, _, _, width| {
                         for (index, hit) in hits.iter().enumerate() {
-                            writeln!(out, "{}. {}", index + 1, hit.title)?;
+                            writeln!(out, "{}. {}", index + 1, sanitize(&hit.title))?;
                             if !hit.description.is_empty() {
-                                for line in wrap_line(&hit.description, width.saturating_sub(3)) {
+                                for line in
+                                    wrap_line(&sanitize(&hit.description), width.saturating_sub(3))
+                                {
                                     writeln!(out, "   {line}")?;
                                 }
                             }
                             if !hit.url.is_empty() {
-                                writeln!(out, "   {}", hit.url)?;
+                                writeln!(out, "   {}", sanitize(&hit.url))?;
                             }
                         }
                         Ok(())
@@ -767,10 +762,19 @@ fn main() {
             emit_json(&value);
         } else {
             emit(&args, |out, theme, _, _| {
-                writeln!(out, "{}", theme.paint(Role::Heading, &article.title))?;
+                writeln!(
+                    out,
+                    "{}",
+                    theme.paint(Role::Heading, &sanitize(&article.title))
+                )?;
                 writeln!(out)?;
                 for (level, title) in &sections {
-                    writeln!(out, "{}{}", "  ".repeat(level.saturating_sub(2)), title)?;
+                    writeln!(
+                        out,
+                        "{}{}",
+                        "  ".repeat(level.saturating_sub(2)),
+                        sanitize(title)
+                    )?;
                 }
                 Ok(())
             });

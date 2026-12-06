@@ -177,7 +177,7 @@ pub fn search(
         urlencode(query),
     );
     let body = get(&client(), &url, cache)?;
-    parse_wikipedia_search(&body)
+    parse_wikipedia_search(&body).inspect_err(|_| cache.remove(&url))
 }
 
 pub fn article_by_title(
@@ -337,7 +337,7 @@ fn wikipedia(
     );
 
     let body = get(agent, &url, cache)?;
-    parse_wikipedia_article(&body, query)
+    parse_wikipedia_article(&body, query).inspect_err(|_| cache.remove(&url))
 }
 
 fn wikipedia_by_title(
@@ -356,7 +356,7 @@ fn wikipedia_by_title(
     );
 
     let body = get(agent, &url, cache)?;
-    parse_wikipedia_article(&body, title)
+    parse_wikipedia_article(&body, title).inspect_err(|_| cache.remove(&url))
 }
 
 fn parse_wikipedia_article(body: &str, query: &str) -> Result<Article, String> {
@@ -411,15 +411,17 @@ fn parse_wikipedia_search(body: &str) -> Result<Vec<SearchHit>, String> {
 
 fn its_foss(agent: &ureq::Agent, query: &str, cache: &Cache) -> Result<Article, String> {
     let page = get(agent, ITSFOSS_HOME, cache)?;
-    let (api, key) = parse_itsfoss_home(&page)?;
+    let (api, key) = parse_itsfoss_home(&page).inspect_err(|_| cache.remove(ITSFOSS_HOME))?;
 
     let index_url = format!("{api}search-index/posts/?key={}", urlencode(&key));
     let index = get(agent, &index_url, cache)?;
-    let index: Value =
-        serde_json::from_str(&index).map_err(|e| format!("could not parse search results: {e}"))?;
+    let index: Value = serde_json::from_str(&index)
+        .map_err(|e| format!("could not parse search results: {e}"))
+        .inspect_err(|_| cache.remove(&index_url))?;
     let posts = index["posts"]
         .as_array()
-        .ok_or("It's FOSS returned an unexpected search index")?;
+        .ok_or("It's FOSS returned an unexpected search index")
+        .inspect_err(|_| cache.remove(&index_url))?;
 
     let post = best_post(posts, query)
         .ok_or_else(|| format!("no It's FOSS article found for \"{query}\""))?;
@@ -433,7 +435,7 @@ fn its_foss(agent: &ureq::Agent, query: &str, cache: &Cache) -> Result<Article, 
         urlencode(&key)
     );
     let body = get(agent, &post_url, cache)?;
-    parse_itsfoss_post(&body)
+    parse_itsfoss_post(&body).inspect_err(|_| cache.remove(&post_url))
 }
 
 fn parse_itsfoss_home(page: &str) -> Result<(String, String), String> {

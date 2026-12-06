@@ -37,9 +37,21 @@ impl Cache {
         let modified = fs::metadata(&path).ok()?.modified().ok()?;
         let age = SystemTime::now().duration_since(modified).ok()?;
         if age.as_secs() > TTL_SECS {
+            let _ = fs::remove_file(&path);
             return None;
         }
         fs::read_to_string(path).ok()
+    }
+
+    /// A response that turned out to be unparseable must not be replayed until
+    /// the TTL expires.
+    pub fn remove(&self, url: &str) {
+        if !self.enabled {
+            return;
+        }
+        if let Some(path) = self.path(url) {
+            let _ = fs::remove_file(path);
+        }
     }
 
     pub fn put(&self, url: &str, body: &str) {
@@ -120,6 +132,16 @@ mod tests {
         cache.put("https://example.com/a", "hello");
         assert_eq!(cache.get("https://example.com/a").as_deref(), Some("hello"));
         assert_eq!(cache.get("https://example.com/b"), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn removal_drops_a_cached_body() {
+        let dir = temp_dir("remove");
+        let cache = Cache::at(dir.clone());
+        cache.put("https://example.com/a", "hello");
+        cache.remove("https://example.com/a");
+        assert_eq!(cache.get("https://example.com/a"), None);
         fs::remove_dir_all(dir).unwrap();
     }
 
