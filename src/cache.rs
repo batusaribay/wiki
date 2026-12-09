@@ -5,9 +5,9 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-const TTL_SECS: u64 = 60 * 60;
+const TTL: Duration = Duration::from_secs(60 * 60);
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 pub struct Cache {
@@ -18,7 +18,9 @@ pub struct Cache {
 impl Cache {
     pub fn from_env(enabled: bool) -> Self {
         let dir = cache_home().map(|base| base.join("wiki").join("http"));
-        Self { enabled, dir }
+        let cache = Self { enabled, dir };
+        cache.prune();
+        cache
     }
 
     #[cfg(test)]
@@ -35,8 +37,7 @@ impl Cache {
         }
         let path = self.path(url)?;
         let modified = fs::metadata(&path).ok()?.modified().ok()?;
-        let age = SystemTime::now().duration_since(modified).ok()?;
-        if age.as_secs() > TTL_SECS {
+        if expired(modified, SystemTime::now()) {
             let _ = fs::remove_file(&path);
             return None;
         }
@@ -67,16 +68,52 @@ impl Cache {
         if fs::create_dir_all(parent).is_err() {
             return;
         }
-        let temporary = path.with_extension("tmp");
+        // A shared `{hash}.tmp` name lets two processes overwrite each other's
+        // partial write; the pid keeps concurrent writers apart.
+        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
         if fs::write(&temporary, body).is_err() {
             return;
         }
         let _ = fs::rename(&temporary, &path);
     }
 
+    /// A URL is only checked when it is read again, so an entry that is never
+    /// asked for would stay on disk forever. Drop what is past its TTL once per
+    /// run to keep the directory bounded.
+    fn prune(&self) {
+        self.prune_at(SystemTime::now());
+    }
+
+    fn prune_at(&self, now: SystemTime) {
+        if !self.enabled {
+            return;
+        }
+        let Some(dir) = &self.dir else {
+            return;
+        };
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            let Ok(modified) = metadata.modified() else {
+                continue;
+            };
+            if expired(modified, now) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
     fn path(&self, url: &str) -> Option<PathBuf> {
         Some(self.dir.as_ref()?.join(format!("{}.txt", fnv1a(url))))
     }
+}
+
+fn expired(modified: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(modified).is_ok_and(|age| age > TTL)
 }
 
 fn cache_home() -> Option<PathBuf> {
@@ -173,5 +210,26 @@ mod tests {
         assert_eq!(fnv1a(""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(fnv1a("a"), fnv1a("a"));
         assert_ne!(fnv1a("a"), fnv1a("b"));
+    }
+
+    #[test]
+    fn pruning_drops_entries_past_the_ttl() {
+        let dir = temp_dir("prune");
+        let cache = Cache::at(dir.clone());
+        cache.put("https://example.com/a", "hello");
+
+        cache.prune_at(SystemTime::now());
+        assert_eq!(cache.get("https://example.com/a").as_deref(), Some("hello"));
+
+        cache.prune_at(SystemTime::now() + TTL + Duration::from_secs(1));
+        assert_eq!(cache.get("https://example.com/a"), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn expiry_is_a_strict_ttl() {
+        let now = UNIX_EPOCH + Duration::from_secs(10_000);
+        assert!(!expired(now - TTL, now));
+        assert!(expired(now - TTL - Duration::from_secs(1), now));
     }
 }

@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "wiki"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "output",
  "scraper",
@@ -1020,6 +1020,7 @@ dependencies = [
  "speak",
  "theme",
  "toml",
+ "unicode-width",
  "ureq",
 ]
 

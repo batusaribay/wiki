@@ -11,6 +11,7 @@ use std::time::Duration;
 use cache::Cache;
 use sources::{Article, Discovery, Source, fetch};
 use theme::{Role, Theme};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const DEFAULT_WIDTH: usize = 80;
 const SLOW_CPM: u64 = 1200;
@@ -352,7 +353,9 @@ fn wrap_line(line: &str, width: usize) -> Vec<String> {
     let mut length = 0;
 
     for word in line.split_whitespace() {
-        let word_length = word.chars().count();
+        // A terminal column holds one cell, not one char: CJK and emoji take
+        // two, combining marks none.
+        let word_length = word.width();
         if length > 0 && length + 1 + word_length > width {
             lines.push(std::mem::take(&mut current));
             length = 0;
@@ -364,12 +367,13 @@ fn wrap_line(line: &str, width: usize) -> Vec<String> {
             let mut chunk = String::new();
             let mut chunk_length = 0;
             for character in word.chars() {
-                chunk.push(character);
-                chunk_length += 1;
-                if chunk_length == width {
+                let character_width = character.width().unwrap_or(0);
+                if chunk_length > 0 && chunk_length + character_width > width {
                     lines.push(std::mem::take(&mut chunk));
                     chunk_length = 0;
                 }
+                chunk.push(character);
+                chunk_length += character_width;
             }
             current = chunk;
             length = chunk_length;
@@ -847,6 +851,18 @@ mod tests {
             wrap_line("one two three", 0),
             vec!["one two three".to_string()]
         );
+    }
+
+    #[test]
+    fn wraps_by_terminal_cells_not_chars() {
+        // Each CJK character occupies two columns, so a width of four holds two
+        // of them, not four.
+        assert_eq!(wrap_line("你好世界", 4), vec!["你好", "世界"]);
+        assert_eq!(wrap_line("你好 世界", 4), vec!["你好", "世界"]);
+        assert_eq!(wrap_line("ab 你好", 4), vec!["ab", "你好"]);
+        assert_eq!(wrap_line("你好你好", 3), vec!["你", "好", "你", "好"]);
+        // Combining marks add no width.
+        assert_eq!(wrap_line("e\u{301}x", 3), vec!["e\u{301}x"]);
     }
 
     #[test]

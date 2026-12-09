@@ -197,8 +197,9 @@ pub fn discover(lang: &str, full: bool, cache: &Cache) -> Result<Discovery, Stri
         "https://api.wikimedia.org/feed/v1/wikipedia/{lang}/featured/{year:04}/{month:02}/{day:02}"
     );
     let body = get(&client(), &url, cache)?;
-    let json: Value =
-        serde_json::from_str(&body).map_err(|e| format!("could not parse response: {e}"))?;
+    let json: Value = serde_json::from_str(&body)
+        .map_err(|e| format!("could not parse response: {e}"))
+        .inspect_err(|_| cache.remove(&url))?;
 
     let featured = json
         .get("tfa")
